@@ -53,6 +53,25 @@ copy of the base model. Keep the same base model ID when loading the adapter.
 The model will only learn the behavior represented in the examples; measure it
 on held-out Q&A, coding, and tool-request examples before relying on it.
 
+## Test the adapter
+
+On the GPU machine, start an interactive session:
+
+```bash
+python chat_finetuned.py --adapter-dir outputs/sparklm-lora
+```
+
+Or send one prompt:
+
+```bash
+python chat_finetuned.py \
+  --adapter-dir outputs/sparklm-lora \
+  --prompt "In Python, how do I remove duplicates while preserving order?"
+```
+
+The chat script displays tool-request JSON as text only. It does not execute
+tools.
+
 ## Tool requests
 
 The example dataset teaches the model to emit JSON requests for only two
