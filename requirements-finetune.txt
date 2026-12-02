@@ -1,0 +1,5 @@
+# Install a PyTorch build that matches the CUDA runtime provided by your GPU environment.
+accelerate>=1.0,<2
+datasets>=3.0,<6
+peft>=0.13,<0.22
+transformers>=4.46,<5
