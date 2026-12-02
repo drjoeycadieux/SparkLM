@@ -1,3 +1,4 @@
+import argparse
 import os
 import math
 import time
@@ -6,6 +7,10 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 import tiktoken
+
+parser = argparse.ArgumentParser()
+parser.add_argument("--smoke-test", action="store_true", help="Run a tiny CPU training test")
+args = parser.parse_args()
 
 # --- Hyperparameters (~30M parameters) ---
 DATA_DIR = "data_fineweb_edu"
@@ -23,7 +28,24 @@ WARMUP_STEPS = 100
 MAX_STEPS = 1500
 EVAL_INTERVAL = 150
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
-DTYPE = torch.bfloat16 if torch.cuda.is_available() and torch.cuda.is_bf16_supported() else torch.float16
+DTYPE = (
+    torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16
+) if DEVICE == "cuda" else torch.float32
+EVAL_ITERS = 20
+CHECKPOINT_PATH = "fineweb_edu_llm.pt"
+
+if args.smoke_test:
+    BATCH_SIZE = 1
+    GRAD_ACCUM_STEPS = 1
+    BLOCK_SIZE = 64
+    EMBED_DIM = 96
+    NUM_HEADS = 4
+    NUM_LAYERS = 2
+    WARMUP_STEPS = 1
+    MAX_STEPS = 2
+    EVAL_INTERVAL = 1
+    EVAL_ITERS = 2
+    CHECKPOINT_PATH = "fineweb_edu_llm_smoke.pt"
 
 # --- 1. Memory-Mapped Data Loader ---
 train_data = np.memmap(os.path.join(DATA_DIR, "train.bin"), dtype=np.uint16, mode="r")
@@ -141,10 +163,10 @@ def estimate_loss(model):
     model.eval()
     out = {}
     for split in ["train", "val"]:
-        losses = torch.zeros(20)
-        for k in range(20):
+        losses = torch.zeros(EVAL_ITERS)
+        for k in range(EVAL_ITERS):
             x, y = get_batch(split)
-            with torch.amp.autocast(device_type=DEVICE, dtype=DTYPE):
+            with torch.amp.autocast(device_type=DEVICE, dtype=DTYPE, enabled=DEVICE == "cuda"):
                 _, loss = model(x, y)
             losses[k] = loss.item()
         out[split] = losses.mean().item()
@@ -170,7 +192,7 @@ for step in range(MAX_STEPS):
     optimizer.zero_grad(set_to_none=True)
     for _ in range(GRAD_ACCUM_STEPS):
         x, y = get_batch("train")
-        with torch.amp.autocast(device_type=DEVICE, dtype=DTYPE):
+        with torch.amp.autocast(device_type=DEVICE, dtype=DTYPE, enabled=DEVICE == "cuda"):
             _, loss = model(x, y)
             loss = loss / GRAD_ACCUM_STEPS
         scaler.scale(loss).backward()
@@ -180,12 +202,13 @@ for step in range(MAX_STEPS):
     scaler.step(optimizer)
     scaler.update()
 
-torch.save(model.state_dict(), "fineweb_edu_llm.pt")
+torch.save(model.state_dict(), CHECKPOINT_PATH)
+print(f"Saved checkpoint to '{CHECKPOINT_PATH}'")
 
 # --- 5. Sample Generation ---
 enc = tiktoken.get_encoding("gpt2")
 model.eval()
 prompt = torch.tensor([enc.encode("Photosynthesis is the process by which")], device=DEVICE)
-out = model.generate(prompt, max_new_tokens=60)
+out = model.generate(prompt, max_new_tokens=8 if args.smoke_test else 60)
 print("\n--- Generated Sample ---")
 print(enc.decode(out[0].tolist()))
